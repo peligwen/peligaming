@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>peligaming — gaming tools index</title>
   <meta name="description" content="Companion tools for the games I play — calculators, planners, and trackers. Part of the peliglot family.">
+  <!-- on a game page (/wow, /runescape, …) the worker rewrites the title, the
+       descriptions and og:title for that game, and adds og:url and og:image -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="peligaming">
+  <meta property="og:title" content="peligaming — gaming tools index">
+  <meta property="og:description" content="Companion tools for the games I play — calculators, planners, and trackers. Part of the peliglot family.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎮</text></svg>">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -36,9 +42,12 @@
     header { margin-bottom: 44px; }
 
     .wordmark {
+      display: inline-block;
       font-size: 40px;
       font-weight: 800;
       letter-spacing: -1px;
+      color: var(--text);
+      text-decoration: none;
     }
 
     .wordmark .accent { color: var(--brand); }
@@ -78,16 +87,175 @@
       border-bottom: 2px solid var(--game-accent, var(--panel-border));
     }
 
-    .game-icon { font-size: 22px; }
+    .game-title { font-size: 22px; font-weight: 700; }
 
-    .game-name {
-      font-size: 22px;
-      font-weight: 700;
+    .game-title a {
+      color: var(--text);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
     }
+
+    .game-title a:hover .game-name,
+    .game-title a:focus-visible .game-name {
+      text-decoration: underline;
+      text-decoration-color: var(--game-accent, var(--brand));
+      text-underline-offset: 4px;
+    }
+
+    .game-icon { font-size: 22px; }
 
     .game-count {
       color: var(--text-dim);
       font-size: 13px;
+    }
+
+    .game-page {
+      margin-left: auto;
+      color: var(--text-dim);
+      font-size: 13px;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .game-page:hover, .game-page:focus-visible { color: var(--game-accent, var(--brand)); }
+
+    /* ---- a game's own page: peligaming.com/<slug> ---- */
+
+    .is-game header { margin-bottom: 28px; }
+    .is-game .wordmark { font-size: 24px; letter-spacing: -0.5px; }
+
+    .crumbs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+    }
+
+    .back {
+      color: var(--text-dim);
+      font-size: 14px;
+      text-decoration: none;
+    }
+
+    .back:hover, .back:focus-visible { color: var(--text); }
+
+    .hero {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 14px;
+      margin-bottom: 22px;
+      border-bottom: 2px solid var(--game-accent, var(--panel-border));
+    }
+
+    .hero-icon { font-size: 40px; line-height: 1; }
+
+    .hero-name {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      line-height: 1.15;
+    }
+
+    .hero-count { color: var(--text-dim); font-size: 14px; }
+
+    .rows {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    a.row {
+      display: grid;
+      grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+      gap: 22px;
+      align-items: start;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      padding: 16px;
+      text-decoration: none;
+      color: var(--text);
+      transition: border-color 0.15s, transform 0.15s;
+    }
+
+    a.row:hover, a.row:focus-visible {
+      border-color: var(--game-accent, var(--brand));
+      transform: translateY(-2px);
+      outline: none;
+    }
+
+    a.row.placeholder { border-style: dashed; }
+
+    .thumb {
+      aspect-ratio: 16 / 10;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--panel-border);
+      background: var(--bg);
+    }
+
+    .thumb img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* no screenshot yet: the game's icon on a wash of its colour */
+    .thumb.blank {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 56px;
+      background:
+        radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--game-accent, var(--brand)) 30%, transparent), transparent 70%),
+        var(--bg);
+    }
+
+    .row-body { padding: 2px 4px 0 0; }
+
+    .row .card-title { font-size: 20px; }
+
+    .row-desc {
+      color: var(--text-dim);
+      font-size: 15px;
+      line-height: 1.55;
+      margin-top: 8px;
+    }
+
+    .row .card-go { font-size: 14px; margin-top: 12px; }
+
+    .others {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 40px;
+    }
+
+    .others-label { color: var(--text-dim); font-size: 13px; margin-right: 4px; }
+
+    .chip {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      padding: 4px 12px;
+      border: 1px solid var(--panel-border);
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--text-dim);
+      text-decoration: none;
+      transition: border-color 0.15s, color 0.15s;
+    }
+
+    .chip:hover, .chip:focus-visible {
+      border-color: var(--chip-accent, var(--brand));
+      color: var(--text);
     }
 
     .cards {
@@ -169,16 +337,26 @@
     footer a { color: var(--text-dim); }
     footer a:hover { color: var(--text); }
 
+    @media (max-width: 680px) {
+      a.row { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 12px; }
+      .row-body { padding: 0 4px 4px; }
+    }
+
     @media (max-width: 480px) {
       .wrap { padding: 32px 16px 48px; }
       .wordmark { font-size: 32px; }
+      .is-game .wordmark { font-size: 22px; }
+      .hero-icon { font-size: 32px; }
+      .hero-name { font-size: 26px; }
+      .row .card-title { font-size: 18px; }
+      .row-desc { font-size: 14.5px; }
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header>
-      <div class="wordmark">🎮 peli<span class="accent">gaming</span></div>
+    <header id="site-head">
+      <a class="wordmark" href="/">🎮 peli<span class="accent">gaming</span></a>
       <p class="tagline">Companion tools for the games I play — calculators, planners, and trackers.</p>
       <a class="family-pill" href="https://peliglot.com">part of the peliglot family →</a>
     </header>
@@ -193,83 +371,167 @@
     </footer>
   </div>
 
-  <script src="tools.js"></script>
+  <script src="/tools.js"></script>
   <script>
     (function () {
       var root = document.getElementById('games');
       var games = (window.PELIGAMING && window.PELIGAMING.games) || [];
 
-      if (games.length === 0) {
-        var empty = document.createElement('p');
-        empty.className = 'empty';
-        empty.textContent = 'No tools yet — add one in tools.js.';
-        root.appendChild(empty);
-        return;
+      // /wow, /runescape, … — the worker serves this same page at every game's
+      // slug (and redirects aliases and trailing slashes onto it); anywhere
+      // else, including /, is the full index
+      var here = location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+      var game = here ? games.filter(function (g) {
+        return g.slug === here || (g.aliases || []).indexOf(here) !== -1;
+      })[0] : null;
+
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = text;
+        return node;
       }
 
-      games.forEach(function (game) {
-        var section = document.createElement('section');
-        section.className = 'game';
-        section.style.setProperty('--game-accent', game.accent || '');
+      function countText(n) { return n + (n === 1 ? ' tool' : ' tools'); }
 
-        var head = document.createElement('div');
-        head.className = 'game-head';
+      function toolTitle(tool) {
+        var title = el('div', 'card-title', tool.name);
+        var badgeText = tool.badge || (tool.placeholder ? 'placeholder' : null);
+        if (badgeText) title.appendChild(el('span', 'badge', badgeText));
+        return title;
+      }
 
-        var icon = document.createElement('span');
-        icon.className = 'game-icon';
-        icon.textContent = game.icon || '🕹️';
+      function toolGo(tool) {
+        return el('div', 'card-go', (tool.action || 'open') + ' →');
+      }
 
-        var name = document.createElement('h2');
-        name.className = 'game-name';
-        name.textContent = game.name;
+      if (game) renderGame(game);
+      else renderIndex();
 
-        var count = document.createElement('span');
-        count.className = 'game-count';
-        var n = (game.tools || []).length;
-        count.textContent = n + (n === 1 ? ' tool' : ' tools');
+      function renderIndex() {
+        if (games.length === 0) {
+          root.appendChild(el('p', 'empty', 'No tools yet — add one in tools.js.'));
+          return;
+        }
 
-        head.appendChild(icon);
-        head.appendChild(name);
-        head.appendChild(count);
-        section.appendChild(head);
+        games.forEach(function (game) {
+          var section = el('section', 'game');
+          section.style.setProperty('--game-accent', game.accent || '');
 
-        var grid = document.createElement('div');
-        grid.className = 'cards';
+          var head = el('div', 'game-head');
 
-        (game.tools || []).forEach(function (tool) {
-          var card = document.createElement('a');
-          card.className = 'card' + (tool.placeholder ? ' placeholder' : '');
-          card.href = tool.path;
+          var h2 = el('h2', 'game-title');
+          var link = el('a');
+          link.appendChild(el('span', 'game-icon', game.icon || '🕹️'));
+          link.appendChild(el('span', 'game-name', game.name));
+          h2.appendChild(link);
+          head.appendChild(h2);
+          head.appendChild(el('span', 'game-count', countText((game.tools || []).length)));
 
-          var title = document.createElement('div');
-          title.className = 'card-title';
-          title.textContent = tool.name;
-
-          var badgeText = tool.badge || (tool.placeholder ? 'placeholder' : null);
-          if (badgeText) {
-            var badge = document.createElement('span');
-            badge.className = 'badge';
-            badge.textContent = badgeText;
-            title.appendChild(badge);
+          if (game.slug) {
+            link.href = '/' + game.slug;
+            var page = el('a', 'game-page', '/' + game.slug + ' →');
+            page.href = '/' + game.slug;
+            page.title = 'Just the ' + game.name + ' tools, on a page of their own';
+            head.appendChild(page);
           }
+          section.appendChild(head);
 
-          var desc = document.createElement('div');
-          desc.className = 'card-desc';
-          desc.textContent = tool.description || '';
+          var grid = el('div', 'cards');
+          (game.tools || []).forEach(function (tool) {
+            var card = el('a', 'card' + (tool.placeholder ? ' placeholder' : ''));
+            card.href = '/' + tool.path;
+            card.appendChild(toolTitle(tool));
+            card.appendChild(el('div', 'card-desc', tool.description || ''));
+            card.appendChild(toolGo(tool));
+            grid.appendChild(card);
+          });
 
-          var go = document.createElement('div');
-          go.className = 'card-go';
-          go.textContent = (tool.action || 'open') + ' →';
-
-          card.appendChild(title);
-          card.appendChild(desc);
-          card.appendChild(go);
-          grid.appendChild(card);
+          section.appendChild(grid);
+          root.appendChild(section);
         });
+      }
 
-        section.appendChild(grid);
-        root.appendChild(section);
-      });
+      function renderGame(game) {
+        var tools = game.tools || [];
+        document.body.classList.add('is-game');
+        document.body.style.setProperty('--game-accent', game.accent || '');
+        document.title = game.name + ' tools — peligaming';
+
+        // the header shrinks to a way home
+        var head = document.getElementById('site-head');
+        var wordmark = head.querySelector('.wordmark');
+        head.textContent = '';
+        var crumbs = el('div', 'crumbs');
+        crumbs.appendChild(wordmark);
+        var back = el('a', 'back', '← all games');
+        back.href = '/';
+        crumbs.appendChild(back);
+        head.appendChild(crumbs);
+
+        var hero = el('div', 'hero');
+        hero.appendChild(el('span', 'hero-icon', game.icon || '🕹️'));
+        var heroText = el('div');
+        heroText.appendChild(el('h1', 'hero-name', game.name));
+        heroText.appendChild(el('div', 'hero-count', countText(tools.length)));
+        hero.appendChild(heroText);
+        root.appendChild(hero);
+
+        if (tools.length === 0) {
+          root.appendChild(el('p', 'empty', 'No ' + game.name + ' tools yet.'));
+        }
+
+        var list = el('ul', 'rows');
+        tools.forEach(function (tool) {
+          var item = el('li');
+          var row = el('a', 'row' + (tool.placeholder ? ' placeholder' : ''));
+          row.href = '/' + tool.path;
+
+          var thumb = el('div', 'thumb');
+          if (tool.thumb) {
+            var img = el('img');
+            img.src = '/' + tool.thumb;
+            img.alt = '';
+            img.width = 640;
+            img.height = 400;
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            thumb.appendChild(img);
+          } else {
+            thumb.className += ' blank';
+            thumb.textContent = game.icon || '🕹️';
+          }
+          row.appendChild(thumb);
+
+          var body = el('div', 'row-body');
+          body.appendChild(toolTitle(tool));
+          body.appendChild(el('p', 'row-desc', tool.description || ''));
+          body.appendChild(toolGo(tool));
+          row.appendChild(body);
+
+          item.appendChild(row);
+          list.appendChild(item);
+        });
+        root.appendChild(list);
+
+        // the other games, one click away
+        var others = games.filter(function (g) { return g !== game && g.slug; });
+        if (others.length) {
+          var nav = el('nav', 'others');
+          nav.setAttribute('aria-label', 'Other games');
+          nav.appendChild(el('span', 'others-label', 'More from peligaming:'));
+          others.forEach(function (g) {
+            var chip = el('a', 'chip', (g.icon ? g.icon + ' ' : '') + g.name);
+            chip.href = '/' + g.slug;
+            chip.style.setProperty('--chip-accent', g.accent || '');
+            nav.appendChild(chip);
+          });
+          var all = el('a', 'chip', 'all games →');
+          all.href = '/';
+          nav.appendChild(all);
+          root.appendChild(nav);
+        }
+      }
     })();
   </script>
 </body>
