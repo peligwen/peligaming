@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>World Map — WoW Forever: levelling, biomes, flight paths, boats &amp; zeppelins, banks &amp; auctioneers</title>
-<meta name="description" content="Azeroth from the whole world down to a city street, from the game's own map art: a levelling overlay that colours every zone and subzone grey to red against your level, every zone's biomes for the zone-bound item effects, flight masters with flight times and a flight planner, boats, zeppelins and skyships with sailing times, and every banker and auctioneer.">
+<title>World Map — WoW Forever: levelling, quest givers, biomes, flight paths, boats &amp; zeppelins, banks &amp; auctioneers</title>
+<meta name="description" content="Azeroth from the whole world down to a city street, from the game's own map art: a levelling overlay that colours every zone and subzone grey to red against your level and marks every quest giver with a quest you can pick up, every zone's biomes for the zone-bound item effects, flight masters with flight times and a flight planner, boats, zeppelins and skyships with sailing times, and every banker and auctioneer.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗺️</text></svg>">
 <style>
   :root{
@@ -99,6 +99,18 @@
   #lvkey span{flex:1;min-width:0;font-size:11.5px;text-align:center;border-radius:3px;padding:2px 2px;color:#120d04;font-weight:600;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;}
   #lvkey span.none{opacity:.3;}
   #lvnote{font-size:12px;color:var(--dim);margin-top:4px;} #lvnote:empty{display:none;}
+  /* quest givers: the game's "!" over everyone with a quest to hand out */
+  #lvq{display:flex;gap:6px;align-items:center;margin-top:7px;flex-wrap:wrap;}
+  #lvq .chip{padding:2px 9px;font-size:12px;gap:4px;}
+  #lvq .chip.on{color:var(--parch);border-color:var(--gold-dim);}
+  #lvq select{font-size:12px;padding:2px 4px;}
+  #qcount{font-size:12px;color:var(--dim);margin-left:auto;white-space:nowrap;} #qcount b{color:var(--parch);font-weight:600;}
+  .qi{display:inline-block;font-family:Georgia,serif;font-weight:900;font-size:14px;line-height:1;color:#ffd100;text-shadow:0 0 2px #000,0 0 1px #000;opacity:.45;}
+  .chip.on .qi{opacity:1;} .qi.grey{color:#9d9d9d;}
+  #side .ql li{padding:4px 0;} #side .ql .t{flex:1;min-width:0;} #side .ql .l{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;}
+  #side .ql .tags{display:block;color:var(--dim);font-size:12px;} #side .ql .tags .tg{white-space:nowrap;}
+  #side .ql.later li,#side .ql .grey{opacity:.6;}
+  #side .giver{font-family:var(--serif);font-weight:600;color:var(--parch);font-size:14px;margin:10px 0 2px;} #side .giver small{color:var(--dim);font-family:"Segoe UI",system-ui,sans-serif;font-weight:400;font-size:12px;margin-left:4px;}
   .cbar{display:flex;height:8px;border-radius:2px;overflow:hidden;background:#0d0a05;margin:4px 0 2px;border:1px solid #0008;}
   .cbar i{display:block;min-width:2px;}
   .con{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;border:1px solid #0009;flex:none;}
@@ -112,7 +124,7 @@
     #lvdock{top:var(--side-top,60px);bottom:auto;left:8px;right:8px;max-width:none;}
     #biome{max-width:122px;} #lvbtn{padding:3px 9px;}
   }
-  @media (max-width:560px){ #lvkey b{display:none;} #lvdock label{font-size:14px;} }
+  @media (max-width:560px){ #lvkey b{display:none;} #lvdock label{font-size:14px;} #qcount{display:none;} }
 </style>
 </head>
 <body>
@@ -143,6 +155,12 @@
     <input id="lvnum" type="number" min="1" max="60" step="1" inputmode="numeric">
   </div>
   <div id="lvkey"></div>
+  <div id="lvq">
+    <span class="chip" id="qbtn" role="button" tabindex="0" title="Show where quests are picked up: a ! over every quest giver, in the colour of its best quest for you"><span class="qi">!</span>Quest givers</span>
+    <span class="chip" id="qgrey" role="button" tabindex="0" title="Also show quests grey to you (worth little experience), with a grey !"><span class="qi grey">!</span>Grey quests</span>
+    <select id="qclass" title="Your class: hide the quests only other classes can take"></select>
+    <span id="qcount"></span>
+  </div>
   <div id="lvnote"></div>
   <span class="close" id="lvclose" title="Leave levelling">×</span>
 </div>
@@ -195,7 +213,16 @@ const LEVELLING = (() => {
   }
   // how much a place's quests are worth doing: the yellow ones in full, orange at half (harder), green at a quarter (less experience)
   const worth = (s) => s.yellow + 0.5 * s.orange + 0.25 * s.green;
-  return { COLOURS, HEX, MAX, greyLevel, colour, bands, split, worth };
+  // A quest can be picked up from its minimum level; until then its giver has no "!" for you. Once it can,
+  // it is the colour of its own level, and a grey one is trivial: the game hides its "!" unless asked.
+  const canTake = (min, L) => (min || 1) <= L;
+  function questState(level, min, L) { return canTake(min, L) ? colour(level, L) : "later"; }
+  // a quest giver's "!" takes the colour of its best quest: yellow first, then orange, green, red, and grey only when that is all there is
+  const BEST = ["yellow", "orange", "green", "red", "grey"];
+  const best = (colours) => BEST.find((c) => colours.includes(c)) || null;
+  // the classes by the bit each has in a quest's class mask
+  const CLASSES = [["warrior", 1, "Warrior"], ["paladin", 2, "Paladin"], ["hunter", 4, "Hunter"], ["rogue", 8, "Rogue"], ["priest", 16, "Priest"], ["shaman", 64, "Shaman"], ["mage", 128, "Mage"], ["warlock", 256, "Warlock"], ["druid", 1024, "Druid"]];
+  return { COLOURS, HEX, MAX, greyLevel, colour, bands, split, worth, canTake, questState, BEST, best, CLASSES };
 })();
 </script>
 
@@ -204,7 +231,8 @@ const LEVELLING = (() => {
 "use strict";
 const DATA_URL = "data/world-map/world-map.json";
 const LEVELS_URL = "data/world-map/levels.json";
-const LEVEL_KEY = "wowf-map-level";
+const QUESTS_URL = "data/world-map/quests.json";
+const LEVEL_KEY = "wowf-map-level", QUESTS_KEY = "wowf-map-quests";
 const $ = (id) => document.getElementById(id);
 const canvas = $("map"), ctx = canvas.getContext("2d");
 let W = 0, H = 0, DPR = 1;
@@ -224,6 +252,7 @@ const state = {
   faction: "",
   biomeFocus: null,      // a biome key, "all", or null (off)
   level: null,           // the player's level while the levelling overlay is on, else null
+  quests: { on: true, grey: false, cls: "" }, // with levelling: the quest givers, the grey quests too, the player's class
   hover: null, sel: null,
   plan: { from: null, to: null, result: null },
   legacyTransports: false,
@@ -322,8 +351,8 @@ async function load() {
   buildLayers();
   buildBiomeSelect();
   readHash();
-  syncLevelUi();
-  if (state.level) ensureLevels();
+  syncLevelUi(); syncQuestUi();
+  if (state.level) { ensureLevels(); if (state.quests.on) ensureQuests(); }
   syncSideTop();
   if (!state.view.hashed) { state.view.z = fitZoom(); state.view.cx = D.frame.width / 2; state.view.cy = D.frame.height / 2 - topBar() / 2 / state.view.z; }
   showAbout();
@@ -639,6 +668,9 @@ function draw() {
     hits.push({ x: sx, y: sy, r: 10, type: "node", obj: n });
   }
 
+  // 9. quest givers, with levelling
+  if (state.level && QD && state.quests.on && z >= QMIN_Z) drawQuestGivers(vis, z);
+
   // selection ring
   if (state.sel && state.sel.at) { const [sx, sy] = toScreen(state.sel.at[0], state.sel.at[1]); ctx.beginPath(); ctx.arc(sx, sy, 13, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = "#ffe9b0"; ctx.stroke(); }
   updateCrumb();
@@ -717,7 +749,7 @@ function questSplit(entry) {
 function setLevel(L, from) {
   state.level = clamp(Math.round(Number(L)) || 1, 1, LVL.MAX);
   try { localStorage.setItem(LEVEL_KEY, String(state.level)); } catch (e) { /* storage off: the level lasts this visit */ }
-  syncLevelUi(from); refreshPanel(); requestDraw(); writeHash();
+  syncLevelUi(from); syncQuestUi(); refreshPanel(); requestDraw(); writeHash();
 }
 function setLevelling(on) {
   if (on) {
@@ -726,8 +758,12 @@ function setLevelling(on) {
     state.level = clamp(L, 1, LVL.MAX);
     if (state.biomeFocus) { state.biomeFocus = null; $("biome").value = ""; } // the two overlays paint the same zones: one at a time
     ensureLevels();
-  } else state.level = null;
-  syncLevelUi(); refreshPanel(); if (!state.sel) side.scrollTop = 0; requestDraw(); writeHash();
+    if (state.quests.on) ensureQuests();
+  } else {
+    state.level = null;
+    if (state.sel && state.sel.type === "quests") state.sel = null; // the quest givers go with the overlay
+  }
+  syncLevelUi(); syncQuestUi(); refreshPanel(); if (!state.sel) side.scrollTop = 0; requestDraw(); writeHash();
 }
 function syncLevelUi(from) {
   const on = !!state.level;
@@ -800,7 +836,7 @@ function levelSection(m) {
   let html = `<h3>Levelling at ${L}</h3>`;
   if (!LV) return html + `<p class="dim">Reading the levels…</p>`;
   const zl = levelOf(m);
-  if (!zl || zl.sanctuary) return html + `<p class="dim">${m.kind === "city" ? "A capital" : "A sanctuary"}: nothing here to level on.</p>`;
+  if (!zl || zl.sanctuary) return html + `<p class="dim">${m.kind === "city" ? "A capital" : "A sanctuary"}: nothing here to level on.</p>` + zoneHubs(m);
   if (zl.lv) html += `<p>${conSwatch(zl.med)}Mobs <b>${levelsText(zl.lv)}</b>, most of them ${zl.med}${zl.n ? "" : ` <span class="dim">(from its places' levels)</span>`}</p>`;
   if (zl.mobs) { const s = LVL.split(zl.mobs, L); html += `${barHtml(s)}<p class="dim">${s.total} mobs: ${countsHtml(s)}</p>`; }
   const sides = state.faction ? [state.faction] : ["A", "H"];
@@ -814,9 +850,22 @@ function levelSection(m) {
     seen.add(s.name); places.push({ s, e });
   }
   places.sort((a, b) => a.e.med - b.e.med || a.e.lv[1] - b.e.lv[1] || a.s.name.localeCompare(b.s.name));
+  html += zoneHubs(m);
   const textColour = (level) => (conOf(level) === "grey" ? "#a8a8a8" : LVL.HEX[conOf(level)]);
   if (places.length) html += `<h3>Places, low to high</h3><p class="dim">${zl.n ? "By the level most of each place's mobs are; the figures are the middle 80% of them." : "By the level the game gives each place."}</p>
   <ul>${places.map(({ s, e }) => `<li class="row"><span class="n"><span class="lnk" data-sub="${s.at[0]},${s.at[1]}">${conSwatch(e.med)}${esc(s.name)}</span>${e.src === "near" || e.src === "band" ? `<small>${esc(sourceText(e))}</small>` : ""}</span><span class="v" style="color:${textColour(e.med)}">${levelsText(e.lv)}</span></li>`).join("")}</ul>`;
+  return html;
+}
+// a zone's panel: where in it to pick quests up, the best first
+function zoneHubs(m) {
+  if (!state.quests.on) return "";
+  if (!QD) return `<h3>Where to pick quests up</h3><p class="dim">Reading the quests…</p>`;
+  const here = QD.hubs.filter((h) => h.z === m.id);
+  if (!here.length) return "";
+  const list = hubsRanked((h) => h.z === m.id), later = giversSplit(here.flatMap((h) => h.givers), false);
+  let html = `<h3>Where to pick quests up</h3>`;
+  html += list.length ? hubRows(list.slice(0, 12), false) + (list.length > 12 ? `<p class="dim">and ${list.length - 12} more places</p>` : "")
+    : `<p class="dim">No quest here for you at ${state.level}${state.faction ? ` as ${facName[state.faction]}` : ""}${later.later ? `; ${later.later} from a higher level` : ""}.</p>`;
   return html;
 }
 // the panel's opening section: the zones with the most quests worth doing, and the dungeons that suit
@@ -835,6 +884,12 @@ function levellingAbout() {
     else if (!zl.quests && !zl.n && zl.lv && zl.lv[0] <= L + 2 && zl.lv[1] >= L - 2) fresh.push({ m, zl });
   }
   rows.sort((a, b) => LVL.worth(b.s) - LVL.worth(a.s) || b.s.yellow - a.s.yellow);
+  if (state.quests.on && QD) {
+    const hubs = hubsRanked(() => true);
+    html += `<h3>Where to pick quests up</h3>`;
+    html += hubs.length ? hubRows(hubs.slice(0, 8), true) + `<p class="dim">The places with the most quests you can take now, ranked as the zones are below. Each <b style="color:#ffd100">!</b> on the map is a quest giver, in the colour of its best quest for you${state.quests.grey ? "; grey ones have only grey quests" : ""}; a smaller one has only quests that follow another.</p>`
+      : `<p class="dim">No quest giver has a quest for you${state.faction ? ` as ${facName[state.faction]}` : ""} at ${L}.</p>`;
+  } else if (state.quests.on) html += `<h3>Where to pick quests up</h3><p class="dim">Reading the quests…</p>`;
   html += `<h3>Zones with quests for you</h3>`;
   html += rows.length ? `<ul>${rows.slice(0, 10).map(({ m, s, zl }) => `<li><div class="row"><span class="n lnk" data-zone="${m.id}">${esc(m.name)}${state.faction ? "" : `<span class="fac ${s.side}">${s.side}</span>`}</span><span class="c">${zl.lv ? "mobs " + levelsText(zl.lv) : ""}</span></div>${barHtml(s)}<div class="dim">${countsHtml(s)}</div></li>`).join("")}</ul>`
     : `<p class="dim">No zone has quests yellow to you${state.faction ? ` as ${facName[state.faction]}` : ""}.</p>`;
@@ -843,7 +898,7 @@ function levellingAbout() {
   const dungeons = D.instances.map((d) => ({ d, il: LV.instances[d.id] })).filter(({ il }) => il && il.med && ["yellow", "orange"].includes(conOf(il.med)))
     .sort((a, b) => a.il.med - b.il.med);
   if (dungeons.length) html += `<h3>Dungeons at your level</h3><ul>${dungeons.map(({ d, il }) => `<li class="row"><span class="n lnk" data-goto="${d.at[0]},${d.at[1]},${Math.max(state.view.z, 8)}">${conSwatch(il.med)}${esc(d.name)}</span><span class="c">${d.kind}</span><span class="v" style="color:${LVL.HEX[conOf(il.med)]}">${levelsText(il.lv)}</span></li>`).join("")}</ul>`;
-  html += `<p class="note">Mob levels are every creature you could fight in the vanilla world database (<a href="https://github.com/cmangos/classic-db" target="_blank" rel="noopener">CMaNGOS classic-db</a>), each subzone's the middle 80% of its own; quests are the quest log's own zones. Forever's new zones have neither, so they carry the level the Forever client gives each of their places. Where Forever has moved a camp or retuned a mob, the map will not know.</p>`;
+  html += `<p class="note">Mob levels are every creature you could fight in the vanilla world database (<a href="https://github.com/cmangos/classic-db" target="_blank" rel="noopener">CMaNGOS classic-db</a>), each subzone's the middle 80% of its own; quests are the quest log's own zones, and their givers stand where that database spawns them. Forever's new zones have neither, so they carry the level the Forever client gives each of their places. Where Forever has moved a camp, a quest giver or retuned a mob, the map will not know.</p>`;
   return html;
 }
 function refreshPanel() {
@@ -852,6 +907,315 @@ function refreshPanel() {
   if (state.sel) showPanel(state.sel); else showAbout();
   side.classList.toggle("hidden", hidden); side.scrollTop = top;
 }
+
+// ---- quest givers --------------------------------------------------------------
+// quests.json: everywhere a quest is picked up. hubs: [{n: name, z: zone or capital | i: dungeon, at}];
+// givers: [{n: name, o: an object (a wanted poster), f: one faction's only, at, h: its hub, q: [quest ids]}];
+// quests: {id: {t: title, l: level, m: from level, s: side, c: class mask, p: profession, r: [faction, standing],
+// d: dungeon, g: group, pre: the quests it follows, any: any one of them will do}}; extra: titles of quests
+// followed that no giver on the map hands out.
+let QD = null, qdPromise = null;
+const QMIN_Z = 2.8;      // below this a continent fills the screen: no "!" yet
+const qr = (z) => (z < 4 ? 16 : 12); // "!"s closer than this on screen gather into one, with a count
+const QGREY = "#a0a0a0"; // grey "!": a little lighter than the game's grey text, to read on the map
+function ensureQuests() {
+  if (!qdPromise) {
+    qdPromise = fetch(QUESTS_URL).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then((j) => { indexQuests(j); QD = j; syncQuestUi(); refreshPanel(); requestDraw(); })
+      .catch((e) => { qdPromise = null; $("lvnote").textContent = "The quest givers could not be loaded: " + e.message; console.error(e); });
+  }
+  return qdPromise;
+}
+function indexQuests(j) {
+  j.byQuest = new Map();
+  j.hubs.forEach((h, idx) => { h.idx = idx; h.givers = []; h.zone = h.z != null ? mapsById.get(h.z) : null; h.inst = h.i != null ? D.instances.find((d) => d.id === h.i) : null; });
+  j.givers.forEach((g, idx) => {
+    g.idx = idx; g.hub = j.hubs[g.h]; g.hub.givers.push(g);
+    g.qs = g.q.map((id) => { const q = j.quests[id]; q.id = id; return q; });
+    for (const id of g.q) { if (!j.byQuest.has(id)) j.byQuest.set(id, []); j.byQuest.get(id).push(g); }
+  });
+  for (const h of j.hubs) {
+    h.r = Math.max(0, ...h.givers.map((g) => Math.hypot(g.at[0] - h.at[0], g.at[1] - h.at[1])));
+    const titles = (g) => new Set(g.qs.map((q) => q.t)).size; // one quest in nine class versions is one quest
+    h.givers.sort((a, b) => titles(b) - titles(a) || a.n.localeCompare(b.n));
+  }
+  // A hub is named after the place most of its givers stand in. Where a zone has two of one name (the
+  // town and a giver at its edge), the bigger keeps it and the other adds its giver; in a capital, which
+  // has no places drawn, every hub is named after its busiest giver.
+  const byName = new Map();
+  for (const h of j.hubs) { const k = `${h.z}|${h.i}|${h.n}`; if (!byName.has(k)) byName.set(k, []); byName.get(k).push(h); }
+  const lead = (h) => (h.givers.length === 1 ? h.givers[0].n : `${h.givers[0].n} and ${h.givers.length - 1} more`);
+  for (const list of byName.values()) {
+    list.sort((a, b) => b.givers.length - a.givers.length || b.givers[0].q.length - a.givers[0].q.length);
+    list.forEach((h, k) => { h.label = h.zone && !h.inst && h.n === h.zone.name ? lead(h) : k ? `${h.n}: ${lead(h)}` : h.n; });
+  }
+  // search: every quest by its title, at each giver that hands it out, and every giver by name
+  for (const g of j.givers) {
+    const where = hubWhere(g.hub), titles = new Set();
+    searchIndex.push({ label: g.n, sub: `quest giver · ${g.hub.n === where ? where : `${g.hub.n}, ${where}`}`, kind: "giver", color: "#ffd100", go: () => showGivers([g], true) });
+    for (const q of g.qs) {
+      if (titles.has(q.t)) continue;
+      titles.add(q.t);
+      searchIndex.push({ label: q.t, sub: `quest ${q.l}${q.s ? ` · ${facName[q.s]}` : ""} · ${g.n}, ${where}`, kind: "quest", color: "#ffd100", go: () => showGivers([g], true) });
+    }
+  }
+}
+const hubWhere = (h) => (h.inst ? `inside ${h.inst.name}` : h.zone ? h.zone.name : "");
+const hubLabel = (h) => h.label;
+// what to call a set of givers: one by its name, one hub by its own, hubs of one place by the place, else the busiest and "nearby"
+function clusterTitle(c, hubs) {
+  if (c.givers.length === 1) return c.givers[0].n;
+  if (hubs.length === 1) return hubLabel(hubs[0]);
+  const names = [...new Set(hubs.map((h) => h.n))];
+  if (names.length === 1) return names[0];
+  const top = [...hubs].sort((a, b) => b.givers.length - a.givers.length)[0];
+  return `${top.n} and nearby`;
+}
+const classBit = () => (LVL.CLASSES.find((c) => c[0] === state.quests.cls) || [])[1] || 0;
+const sideOf = (it) => it.q.s || it.g.f || "";
+// can a player of the side and class picked take this quest from this giver
+function questFor(q, g) {
+  const F = state.faction, bit = classBit();
+  if (F && ((q.s && q.s !== F) || (g.f && g.f !== F))) return false;
+  return !(bit && q.c && !(q.c & bit));
+}
+// One quest in several versions, one per class (Anthion's Parting Words) or per side, is one entry:
+// the same title and levels, a different class or side. Steps of a chain that share a title are not.
+function variants(list) {
+  const out = [];
+  for (const it of list) {
+    const v = out.find((o) => o.q.t === it.q.t && o.q.l === it.q.l && o.q.m === it.q.m && !o.all.some((x) => (x.q.c || 0) === (it.q.c || 0) && sideOf(x) === sideOf(it)));
+    if (v) v.all.push(it); else out.push({ ...it, all: [it] });
+  }
+  return out;
+}
+// a giver's quests for the player as things stand: to pick up now, grey, and from a higher level
+let qaKey = null;
+const qaCache = new Map();
+function giverState(g) {
+  const key = `${state.level}|${state.faction}|${state.quests.cls}|${state.quests.grey ? 1 : 0}`;
+  if (key !== qaKey) { qaKey = key; qaCache.clear(); }
+  let st = qaCache.get(g.idx);
+  if (st) return st;
+  const now = [], grey = [], later = [];
+  for (const q of g.qs) {
+    if (!questFor(q, g)) continue;
+    const c = LVL.questState(q.l, q.m, state.level), it = { q, g, c };
+    (c === "later" ? later : c === "grey" ? grey : now).push(it);
+  }
+  st = { now: variants(now), grey: variants(grey), later: variants(later) };
+  st.shown = state.quests.grey ? st.now.concat(st.grey) : st.now;
+  st.n = st.shown.length;
+  st.starts = st.shown.some((v) => !v.q.pre);
+  qaCache.set(g.idx, st);
+  return st;
+}
+// Across several givers a quest counts once: by its id, and by its title and levels, since two wanted
+// posters or three Sparklematic 5200s side by side hand out what is, to the player, one quest.
+function onceCounter() {
+  const ids = new Set(), names = new Map(); // title and levels -> the giver counted for them
+  return (v) => {
+    const name = `${v.q.t}|${v.q.l}|${v.q.m}`, by = names.get(name);
+    if (v.all.some((x) => ids.has(x.q.id)) || (by != null && by !== v.g.idx)) return false;
+    v.all.forEach((x) => ids.add(x.q.id)); names.set(name, v.g.idx);
+    return true;
+  };
+}
+// quests by colour across several givers, each counted once
+function giversSplit(givers, withGrey) {
+  const s = { grey: 0, green: 0, yellow: 0, orange: 0, red: 0, total: 0, later: 0 }, once = onceCounter();
+  for (const g of givers) {
+    const st = giverState(g);
+    for (const v of withGrey ? st.now.concat(st.grey) : st.now) if (once(v)) { s[v.c]++; s.total++; }
+    for (const v of st.later) if (once(v)) s.later++;
+  }
+  return s;
+}
+const bestOf = (s) => LVL.best(LVL.COLOURS.filter((c) => s[c]));
+const bangColour = (c) => (c === "grey" ? QGREY : LVL.HEX[c]);
+// a selection of givers keeps its identity from frame to frame, so hovering it is steady
+const clusterCache = new Map();
+function clusterObj(givers) {
+  const key = givers.map((g) => g.idx).sort((a, b) => a - b).join(",");
+  let c = clusterCache.get(key);
+  if (!c) { if (clusterCache.size > 4000) clusterCache.clear(); c = { key, givers: [...givers] }; clusterCache.set(key, c); }
+  return c;
+}
+// the game's "!": a tapered bar over a dot, on a dark disc so it reads on any colour of the overlay
+function drawBang(x, y, h, color, alpha, ring) {
+  const w = h * 0.34, r = h * 0.62;
+  ctx.save(); ctx.translate(x, y); ctx.globalAlpha = alpha;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fillStyle = "rgba(14,10,4,.86)"; ctx.fill();
+  ctx.lineWidth = ring ? 1.8 : 1; ctx.strokeStyle = ring || "rgba(0,0,0,.9)"; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, -h * 0.42); ctx.lineTo(w / 2, -h * 0.42); ctx.lineTo(w * 0.2, h * 0.14); ctx.lineTo(-w * 0.2, h * 0.14); ctx.closePath();
+  ctx.moveTo(w * 0.3, h * 0.32); ctx.arc(0, h * 0.32, w * 0.3, 0, Math.PI * 2);
+  ctx.lineJoin = "round"; ctx.lineWidth = 1.2; ctx.strokeStyle = "#000"; ctx.stroke();
+  ctx.fillStyle = color; ctx.fill();
+  ctx.restore();
+}
+// Every giver with a quest for the player gets a "!" in the colour of its best one (grey when all it
+// has is grey, and only when grey quests are asked for). Zoomed out, a hub's givers share one "!", and
+// "!"s that would overlap gather into one with a count; zoom in and they come apart.
+function drawQuestGivers(vis, z) {
+  const pts = [], QR = qr(z);
+  for (const h of QD.hubs) {
+    if (h.at[0] < vis[0] || h.at[0] > vis[2] || h.at[1] < vis[1] || h.at[1] > vis[3]) continue;
+    const gs = h.givers.filter((g) => giverState(g).n);
+    if (!gs.length) continue;
+    const lift = h.inst ? -12 : 0; // the givers inside a dungeon: their "!" stands over its entrance marker
+    if (h.r * z < QR * 0.6) { const [x, y] = toScreen(h.at[0], h.at[1]); pts.push({ x, y: y + lift, givers: gs, w: gs.reduce((t, g) => t + giverState(g).n, 0) }); }
+    else for (const g of gs) { const [x, y] = toScreen(g.at[0], g.at[1]); pts.push({ x, y: y + lift, givers: [g], w: giverState(g).n }); }
+  }
+  pts.sort((a, b) => b.w - a.w);
+  const groups = [];
+  for (const p of pts) {
+    const c = groups.find((c) => Math.abs(c.x - p.x) < QR && Math.abs(c.y - p.y) < QR);
+    if (c) c.givers.push(...p.givers); else groups.push({ x: p.x, y: p.y, givers: [...p.givers] });
+  }
+  const selG = state.sel && state.sel.type === "quests" ? new Set(state.sel.obj.givers) : null;
+  const marks = groups.map((c) => {
+    const obj = clusterObj(c.givers), s = giversSplit(c.givers, state.quests.grey), col = bestOf(s);
+    const on = (state.hover && state.hover.obj === obj) || (selG && c.givers.some((g) => selG.has(g)));
+    return { ...c, obj, s, col, on, follow: !c.givers.some((g) => giverState(g).starts) };
+  }).filter((m) => m.col);
+  // grey under the rest, the lit one on top
+  marks.sort((a, b) => (a.col !== "grey") - (b.col !== "grey") || a.on - b.on);
+  for (const m of marks) {
+    const h = (z < 4 ? 13 : 15) * (m.follow ? 0.8 : 1) * (m.on ? 1.2 : 1);
+    drawBang(m.x, m.y, h, bangColour(m.col), m.follow && !m.on ? 0.85 : 1, m.on ? "#ffe9b0" : null);
+    if (m.s.total > 1) label(String(m.s.total), m.x + h * 0.5, m.y + h * 0.42, 9.5, "#efe4c8", { serif: false, weight: 700, align: "left" });
+    if (z >= 40 && m.givers.length === 1) label(m.givers[0].n, m.x, m.y + h * 0.62 + 8, 10, "#ffe9b0", { serif: false, weight: 600 });
+    hits.push({ x: m.x, y: m.y, r: 10, type: "quests", obj: m.obj });
+  }
+}
+// the quests a set of givers has for the player, best first: the colour order of the "!", then by level
+const COLOUR_RANK = Object.fromEntries(LVL.BEST.map((c, i) => [c, i]));
+function shownQuests(givers) {
+  const once = onceCounter(), out = [];
+  for (const g of givers) for (const v of giverState(g).shown) if (once(v)) out.push(v);
+  return out.sort((a, b) => COLOUR_RANK[a.c] - COLOUR_RANK[b.c] || a.q.l - b.q.l || a.q.t.localeCompare(b.q.t));
+}
+const sideBadge = (side) => (side && !state.faction ? `<span class="fac ${side}">${side}</span>` : "");
+const variantSide = (v) => { const sides = new Set(v.all.map(sideOf)); return sides.size === 1 ? [...sides][0] : ""; };
+function questsTip(c) {
+  const hubs = [...new Set(c.givers.map((g) => g.hub))];
+  const one = c.givers.length === 1 ? c.givers[0] : null;
+  const title = clusterTitle(c, hubs);
+  const where = one ? [one.hub.n !== one.n && one.hub.n !== hubWhere(one.hub) ? one.hub.n : null, hubWhere(one.hub)].filter(Boolean).join(" · ") : [title !== hubWhere(hubs[0]) ? hubWhere(hubs[0]) : null, `${c.givers.length} quest givers`].filter(Boolean).join(" · ");
+  const qs = shownQuests(c.givers), later = giversSplit(c.givers, false).later;
+  let html = `<div class="t">${esc(title)}</div><div class="d">${esc(where)}</div>`;
+  html += qs.slice(0, 7).map((v) => `<div>${conSwatch(v.q.l)}<b>${v.q.l}</b> ${esc(v.q.t)}${sideBadge(variantSide(v))}</div>`).join("");
+  if (qs.length > 7) html += `<div class="d">+${qs.length - 7} more · click for the list</div>`;
+  if (later) html += `<div class="d">${later} more from a higher level</div>`;
+  return html;
+}
+// what a quest asks besides a level, in a few words
+function questTags(v, later) {
+  const q = v.q, tags = [];
+  if (later) tags.push(`from level ${q.m}`);
+  if (q.pre) {
+    const names = q.pre.map((id) => { const t = QD.quests[id] ? QD.quests[id].t : QD.extra[id]; if (!t) return null; return QD.byQuest.has(id) ? `<span class="lnk" data-quest="${id}">${esc(t)}</span>` : esc(t); }).filter(Boolean);
+    if (names.length) tags.push(`after ${names.slice(0, 3).join(q.any ? " or " : " and ")}${names.length > 3 ? " and more" : ""}`);
+  }
+  const masks = v.all.map((x) => x.q.c || 0);
+  if (masks.every(Boolean)) {
+    const names = LVL.CLASSES.filter(([, bit]) => masks.some((m) => m & bit)).map((c) => c[2]);
+    tags.push(names.length > 3 && masks.length > 1 ? `${names.length} classes, a version each` : names.join(", "));
+  }
+  if (q.d) tags.push(`dungeon: ${esc(q.d)}`); else if (q.g) tags.push("group");
+  if (q.p) tags.push(esc(q.p));
+  if (q.r) tags.push(`${esc(q.r[1])} with ${esc(q.r[0])}`);
+  return tags.length ? `<span class="tags">${tags.map((t) => `<span class="tg">${t}</span>`).join(" · ")}</span>` : "";
+}
+function questRow(v, later) {
+  const col = later ? null : v.c, text = col ? (col === "grey" ? "#a8a8a8" : LVL.HEX[col]) : "var(--dim)";
+  return `<li class="row${col === "grey" ? " grey" : ""}"><span class="t">${col ? conSwatch(v.q.l) : `<span class="con" style="background:#3a3326"></span>`}<a href="https://www.wowhead.com/classic/quest=${v.q.id}" target="_blank" rel="noopener" title="The quest on Wowhead (Classic)">${esc(v.q.t)}</a>${sideBadge(variantSide(v))}${questTags(v, later)}</span><span class="l" style="color:${text}">${v.q.l}</span></li>`;
+}
+// the side panel for a set of givers: each with its quests for the player, then the grey and the later ones
+function questsPanel(c) {
+  const L = state.level, hubs = [...new Set(c.givers.map((g) => g.hub))];
+  const one = c.givers.length === 1 ? c.givers[0] : null;
+  const title = clusterTitle(c, hubs);
+  const kind = one ? (one.o ? "Quest object" : "Quest giver") : `${c.givers.length} quest givers`;
+  const places = [...new Set(hubs.flatMap((h) => [h.n !== title && h.n !== hubWhere(h) && !title.startsWith(h.n) ? h.n : null, hubWhere(h)]).filter(Boolean))];
+  let html = `<h2>${esc(title)}</h2><div class="kind">${kind} · ${places.map(esc).join(" · ")}</div>`;
+  if (!QD || !L) return html;
+  const s = giversSplit(c.givers, true);
+  const shown = state.quests.grey ? s.total : s.total - s.grey;
+  html += `<h3>Quests at ${L}</h3>`;
+  if (shown) html += `${barHtml(state.quests.grey ? s : { ...s, grey: 0 })}<p class="dim">${countsHtml(state.quests.grey ? s : { ...s, grey: 0 })} to pick up${s.later ? ` · ${s.later} from a higher level` : ""}</p>`;
+  else html += `<p class="dim">Nothing to pick up here at your level${state.faction ? ` as ${facName[state.faction]}` : ""}${s.later ? `; ${s.later} from a higher level` : ""}.</p>`;
+  if (!state.quests.grey && s.grey) html += `<p class="dim">${s.grey} grey quest${s.grey === 1 ? "" : "s"} too, worth little experience: <span class="lnk" data-qgrey>show grey quests</span></p>`;
+  const once = onceCounter(), later = [];
+  for (const g of c.givers) {
+    const st = giverState(g), mine = st.shown.filter(once);
+    later.push(...st.later.filter(once));
+    if (!mine.length) continue;
+    mine.sort((a, b) => COLOUR_RANK[a.c] - COLOUR_RANK[b.c] || a.q.l - b.q.l || a.q.t.localeCompare(b.q.t));
+    if (!one) html += `<div class="giver">${esc(g.n)}${g.o ? "<small>object</small>" : ""}${hubs.length > 1 && g.hub.n !== hubWhere(g.hub) ? `<small>${esc(g.hub.n)}</small>` : ""}</div>`;
+    html += `<ul class="ql">${mine.map((v) => questRow(v, false)).join("")}</ul>`;
+  }
+  if (later.length) {
+    later.sort((a, b) => a.q.m - b.q.m || a.q.l - b.q.l || a.q.t.localeCompare(b.q.t));
+    html += `<h3>Later</h3><ul class="ql later">${later.slice(0, 30).map((v) => questRow(v, true)).join("")}</ul>${later.length > 30 ? `<p class="dim">and ${later.length - 30} more</p>` : ""}`;
+  }
+  const xs = c.givers.map((g) => g.at[0]), ys = c.givers.map((g) => g.at[1]);
+  const spread = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  if (c.givers.length > 1) html += `<p><span class="lnk" data-goto="${(Math.min(...xs) + Math.max(...xs)) / 2},${(Math.min(...ys) + Math.max(...ys)) / 2},${clamp(Math.min(W - panelW(), H) / (spread * 1.8 + 0.6), state.view.z, 60).toFixed(1)}">Zoom in to these givers</span></p>`;
+  html += `<p class="note">Quest levels, the level each can be taken from and who hands it out are the vanilla world database's (<a href="https://github.com/cmangos/classic-db" target="_blank" rel="noopener">CMaNGOS classic-db</a>); where Forever has changed a quest or moved its giver, the map will not know. "After" a quest: it opens once that one is done.</p>`;
+  return html;
+}
+// a hub list's rows: its quests now, by colour, best first
+function hubRows(list, withZone) {
+  return `<ul>${list.map(({ h, s }) => {
+    const sides = new Set(h.givers.flatMap((g) => giverState(g).now.map(variantSide)));
+    return `<li><div class="row"><span class="n lnk" data-hub="${h.idx}">${esc(hubLabel(h))}${sides.size === 1 ? sideBadge([...sides][0]) : ""}${withZone ? `<small>${esc(hubWhere(h))}</small>` : ""}</span><span class="c">${s.total} now${s.later ? ` · ${s.later} later` : ""}</span></div>${barHtml(s)}</li>`;
+  }).join("")}</ul>`;
+}
+function hubsRanked(filter) {
+  return QD.hubs.filter(filter).map((h) => ({ h, s: giversSplit(h.givers, false) })).filter((x) => x.s.total)
+    .sort((a, b) => LVL.worth(b.s) - LVL.worth(a.s) || b.s.total - a.s.total || a.h.n.localeCompare(b.h.n));
+}
+// select some givers and, from the search or a link, fly to them
+function showGivers(givers, fly) {
+  if (!state.level) setLevelling(true);
+  if (!state.quests.on) setQuests({ on: true });
+  const c = clusterObj(givers);
+  if (fly) {
+    const h = givers[0].hub, at = givers.length === 1 ? givers[0].at : h.at;
+    const z = Math.max(state.view.z, givers.length === 1 ? 30 : clamp(150 / (2 * h.r + 0.3), 12, 30));
+    flyTo(at[0] + (panelW() - 20) / 2 / z, at[1], z); // a little right of centre, clear of the side panel
+  }
+  select({ type: "quests", obj: c });
+}
+function setQuests(change) {
+  Object.assign(state.quests, change);
+  try { localStorage.setItem(QUESTS_KEY, JSON.stringify(state.quests)); } catch (e) { /* storage off: lasts this visit */ }
+  if (state.quests.on && state.level) ensureQuests();
+  if (!state.quests.on && state.sel && state.sel.type === "quests") state.sel = null;
+  syncQuestUi(); refreshPanel(); requestDraw(); writeHash();
+}
+function syncQuestUi() {
+  $("qbtn").classList.toggle("on", state.quests.on);
+  $("qgrey").classList.toggle("on", state.quests.on && state.quests.grey);
+  $("qgrey").style.display = $("qclass").style.display = state.quests.on ? "" : "none";
+  $("qclass").value = state.quests.cls;
+  let text = "";
+  if (state.quests.on && QD && state.level) {
+    const seen = new Set();
+    let n = 0;
+    for (const g of QD.givers) for (const v of giverState(g).now) { if (v.all.some((x) => seen.has(x.q.id))) continue; v.all.forEach((x) => seen.add(x.q.id)); n++; }
+    text = `<b>${n}</b> quest${n === 1 ? "" : "s"} to pick up`;
+  } else if (state.quests.on && state.level) text = "reading the quests…";
+  $("qcount").innerHTML = text;
+}
+$("qclass").innerHTML = `<option value="">Any class</option>` + LVL.CLASSES.map(([k, , name]) => `<option value="${k}">${name}</option>`).join("");
+try { const saved = JSON.parse(localStorage.getItem(QUESTS_KEY) || "null"); if (saved) state.quests = { on: saved.on !== false, grey: !!saved.grey, cls: LVL.CLASSES.some((c) => c[0] === saved.cls) ? saved.cls : "" }; } catch (e) { /* no storage */ }
+$("qbtn").onclick = () => setQuests({ on: !state.quests.on });
+$("qgrey").onclick = () => setQuests({ grey: !state.quests.grey });
+for (const id of ["qbtn", "qgrey"]) $(id).onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $(id).click(); } };
+$("qclass").onchange = (e) => setQuests({ cls: e.target.value });
 
 // ---- interaction -----------------------------------------------------------
 function syncSideTop() { document.documentElement.style.setProperty("--side-top", topBar() + 8 + "px"); }
@@ -966,6 +1330,7 @@ function tipHtml(h) {
     return `<div class="t">${esc(o.name)}</div><div class="d">${esc(o.tag || o.roles.join(", "))} · ${zone ? esc(zone.name) : ""}</div><div>${accessText(o)}</div>`;
   }
   if (h.type === "poi") return `<div class="t">${esc(o.name)}</div><div class="d">${o.kind}</div>`;
+  if (h.type === "quests") return questsTip(o);
   if (h.type === "instance") {
     const il = state.level && LV ? LV.instances[o.id] : null;
     return `<div class="t">${esc(o.name)}</div><div class="d">${o.kind}${o.players ? ` · ${o.players} players` : ""}</div>${il && il.lv ? `<div>${conSwatch(il.med)}Mobs <b>${levelsText(il.lv)}</b>, most ${il.med}</div>` : ""}`;
@@ -1028,7 +1393,7 @@ window.addEventListener("keydown", (e) => {
 });
 $("zin").onclick = () => zoomAt(W / 2, H / 2, 1.5);
 $("zout").onclick = () => zoomAt(W / 2, H / 2, 1 / 1.5);
-$("faction").onchange = (e) => { state.faction = e.target.value; state.plan.result = state.plan.from && state.plan.to ? planFlight(state.plan.from, state.plan.to) : null; if (state.sel) showPanel(state.sel); else showAbout(); requestDraw(); writeHash(); };
+$("faction").onchange = (e) => { state.faction = e.target.value; state.plan.result = state.plan.from && state.plan.to ? planFlight(state.plan.from, state.plan.to) : null; syncQuestUi(); if (state.sel) showPanel(state.sel); else showAbout(); requestDraw(); writeHash(); };
 $("sideToggle").onclick = () => $("side").classList.toggle("hidden");
 function buildBiomeSelect() {
   const sel = $("biome");
@@ -1083,6 +1448,9 @@ function wire(root) {
   root.querySelectorAll("[data-legacy]").forEach((el) => { el.onclick = () => { state.legacyTransports = !state.legacyTransports; showAbout(); requestDraw(); }; });
   root.querySelectorAll("[data-goto]").forEach((el) => { el.onclick = () => { const [x, y, z] = el.dataset.goto.split(",").map(Number); flyTo(x, y, z); }; });
   root.querySelectorAll("[data-levelling]").forEach((el) => { el.onclick = () => setLevelling(true); });
+  root.querySelectorAll("[data-hub]").forEach((el) => { el.onclick = () => { const h = QD.hubs[+el.dataset.hub]; const gs = h.givers.filter((g) => { const st = giverState(g); return st.n || st.later.length || st.grey.length; }); showGivers(gs.length ? gs : h.givers, true); }; });
+  root.querySelectorAll("[data-quest]").forEach((el) => { el.onclick = () => { const gs = QD.byQuest.get(+el.dataset.quest); if (gs) showGivers([gs[0]], true); }; });
+  root.querySelectorAll("[data-qgrey]").forEach((el) => { el.onclick = () => setQuests({ grey: true }); });
 }
 const biomeOff = (k) => state.biomeFocus && state.biomeFocus !== "all" && state.biomeFocus !== k;
 function biomeChips(keys) {
@@ -1097,7 +1465,7 @@ function showAbout() {
   const focus = state.biomeFocus ? biomesByKey.get(state.biomeFocus) : null;
   let html = `<h2>Azeroth, forever</h2><div class="kind">WoW Forever · beta build ${esc(D.build)}</div>
   <p>The world map at every scale, from the game's own art. Zoom in for the zone maps, then the cities.</p>`;
-  html += state.level ? levellingAbout() : `<h3>Levelling</h3><p class="dim"><span class="lnk" data-levelling>Turn on levelling</span> and give your level: every zone and subzone takes the colour its mobs would show you, grey to red, and the zones with the most quests for you are listed here.</p>`;
+  html += state.level ? levellingAbout() : `<h3>Levelling</h3><p class="dim"><span class="lnk" data-levelling>Turn on levelling</span> and give your level: every zone and subzone takes the colour its mobs would show you, grey to red, every quest giver with a quest you can take gets its <b style="color:#ffd100">!</b>, and the places with the most quests for you are listed here.</p>`;
   html += `<h3>Biomes</h3>${legendHtml()}`;
   if (focus) html += biomeDetail(focus);
   html += `<h3>Layers</h3>
@@ -1171,6 +1539,8 @@ function showPanel(sel) {
     <p>${accessText(o)}</p>
     <p class="dim">${o.roles.map((r) => ({ banker: "Bank", auctioneer: "Auction house", flightmaster: "Flight master" }[r])).join(" · ")}${o.source === "observed" ? " · position noted in game" : " · position from the vanilla spawn table (CMaNGOS classic-db)"}</p>`;
     panelHtml(html);
+  } else if (sel.type === "quests") {
+    panelHtml(questsPanel(o));
   } else if (sel.type === "poi") {
     panelHtml(`<h2>${esc(o.name)}</h2><div class="kind">${o.kind}</div>`);
   } else if (sel.type === "instance") {
@@ -1184,6 +1554,8 @@ function showPanel(sel) {
       for (const f of sides) { const s = LVL.split(il.quests && il.quests[f], state.level); if (s.total) { any = true; html += `<p style="margin-top:8px">Quests <span class="fac ${f}">${facName[f]}</span> <span class="dim">${s.total}</span></p>${barHtml(s)}<p class="dim">${countsHtml(s)}</p>`; } }
       if (!any && il.quests && state.faction && il.quests[state.faction === "A" ? "H" : "A"]) html += `<p class="dim">Its quests are all ${state.faction === "A" ? "the Horde's" : "the Alliance's"}.</p>`;
       html += `<p class="dim">The middle 80% of the creatures inside, bosses left out, from the vanilla world database; quests are those the quest log files under the dungeon.</p>`;
+      const inside = state.quests.on && QD ? QD.hubs.find((h) => h.i === o.id) : null;
+      if (inside) { const s = giversSplit(inside.givers, false); html += `<p><span class="lnk" data-hub="${inside.idx}">${inside.givers.length} quest giver${inside.givers.length === 1 ? "" : "s"} inside</span> <span class="dim">· ${s.total} quest${s.total === 1 ? "" : "s"} for you now${s.later ? `, ${s.later} later` : ""}</span></p>`; }
     }
     panelHtml(html);
   }
@@ -1240,7 +1612,7 @@ q.addEventListener("input", () => {
   if (!s) { qdrop.style.display = "none"; return; }
   const starts = [], contains = [];
   for (const it of searchIndex) { const l = it.label.toLowerCase(); if (l.startsWith(s)) starts.push(it); else if (l.includes(s) || it.sub.toLowerCase().includes(s)) contains.push(it); }
-  const rank = { zone: 0, flight: 1, boat: 2, zeppelin: 2, airship: 2, bank: 3, auction: 3, dungeon: 4, place: 5 };
+  const rank = { zone: 0, flight: 1, boat: 2, zeppelin: 2, airship: 2, bank: 3, auction: 3, dungeon: 4, place: 5, giver: 6, quest: 7 };
   const byRank = (a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9);
   qResults = starts.sort(byRank).concat(contains.sort(byRank)).slice(0, 14); qIdx = -1;
   qdrop.innerHTML = qResults.map((it, i) => `<div data-i="${i}"><span class="kind" style="background:${it.color}">${it.kind[0].toUpperCase()}</span>${esc(it.label)}<small>${esc(it.sub)}</small></div>`).join("") || `<div class="dim">nothing by that name</div>`;
@@ -1268,7 +1640,11 @@ function writeHash() {
     const parts = [`v=${v.cx.toFixed(1)},${v.cy.toFixed(1)},${v.z.toFixed(2)}`, `l=${on}`];
     if (state.faction) parts.push(`f=${state.faction}`);
     if (state.biomeFocus) parts.push(`b=${state.biomeFocus}`);
-    if (state.level) parts.push(`lv=${state.level}`);
+    if (state.level) {
+      parts.push(`lv=${state.level}`);
+      if (!state.quests.on) parts.push("q=0"); else if (state.quests.grey) parts.push("q=g");
+      if (state.quests.cls) parts.push(`cl=${state.quests.cls}`);
+    }
     history.replaceState(null, "", "#" + parts.join("&"));
   }, 200);
 }
@@ -1279,7 +1655,11 @@ function readHash() {
   if (h.get("f")) { state.faction = h.get("f"); $("faction").value = state.faction; }
   if (h.get("b") && (biomesByKey.has(h.get("b")) || h.get("b") === "all")) state.biomeFocus = h.get("b");
   const lv = Number(h.get("lv"));
-  if (lv >= 1) { state.level = clamp(Math.round(lv), 1, LEVELLING.MAX); state.biomeFocus = null; }
+  if (lv >= 1) {
+    state.level = clamp(Math.round(lv), 1, LEVELLING.MAX); state.biomeFocus = null;
+    // a shared link carries its quest givers as they were: off, with grey quests, a class
+    state.quests = { on: h.get("q") !== "0", grey: h.get("q") === "g", cls: LVL.CLASSES.some((c) => c[0] === h.get("cl")) ? h.get("cl") : "" };
+  }
   $("biome").value = state.biomeFocus || "";
 }
 

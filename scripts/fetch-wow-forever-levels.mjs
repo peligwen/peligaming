@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 // Builds the levels behind the WoW Forever World Map's levelling overlay:
 // how high the mobs are in every subzone, how high the quests are in every
-// zone (for each faction), and how high the mobs are inside each dungeon.
+// zone (for each faction), how high the mobs are inside each dungeon, and
+// where every quest is picked up: each quest giver's place, the level of
+// its quests and the level each can be taken from.
 //
 //   * CMaNGOS classic-db (GPLv3) — the vanilla 1.12 world: every creature
-//     spawn with its level, and every quest with its level, its zone and
-//     the races that can take it
+//     spawn with its level, every quest with its level, its zone and the
+//     races that can take it, and who hands each quest out and where they
+//     stand
 //   * wago.tools — the Forever client's own AreaTable (the level the game
 //     gives each subzone, which is all there is for the zones Forever adds),
-//     FactionTemplate (who a creature is friendly to) and SpellEffect (which
-//     of the auras a creature wears make it invisible)
+//     FactionTemplate (who a creature is friendly to), SpellEffect (which
+//     of the auras a creature wears make it invisible), and Faction and
+//     SkillLine (the names of the reputations and professions a quest asks
+//     for)
 //
 // It reads the map's own world-map.json for the zones, their subzone shapes
 // and the frame they are drawn in, so run it after `npm run data:wow-forever`
@@ -17,6 +22,7 @@
 // cache in .wow-forever-cache/. Output:
 //
 //   public/tools/wow-forever/data/world-map/levels.json
+//   public/tools/wow-forever/data/world-map/quests.json
 //
 // Usage: node scripts/fetch-wow-forever-levels.mjs   (npm run data:wow-forever-levels)
 
@@ -191,6 +197,9 @@ function questHome(areaId) {
   }
   return null;
 }
+const BATTLEGROUND_AREAS = new Set([2597, 3277, 3358]); // Alterac Valley, Warsong Gulch, Arathi Basin: their quests are PvP
+const questInfo = new Map(); // entry -> what the quest givers need to know of every quest that counts
+const questChain = new Map(); // entry -> [PrevQuestId, NextQuestId, ExclusiveGroup], for every quest
 const zoneQuests = new Map(), instQuests = new Map();
 {
   const starters = new Set();
@@ -202,15 +211,24 @@ const zoneQuests = new Map(), instQuests = new Map();
   let kept = 0, homeless = 0;
   for (const r of readInsertRows(sql, "quest_template")) {
     const zone = Q(r, "ZoneOrSort"), level = Q(r, "QuestLevel"), type = Q(r, "Type");
+    questChain.set(Q(r, "entry"), { prev: Q(r, "PrevQuestId"), next: Q(r, "NextQuestId"), group: Q(r, "ExclusiveGroup"), title: Q(r, "Title").replace(/\s+/g, " ").trim() });
     if (zone <= 0 || level <= 0) continue;
     if (type === QTYPE.RAID || type === QTYPE.PVP || type === QTYPE.EVENT) continue;
     if (Q(r, "SpecialFlags") & REPEATABLE) continue;
     if (!starters.has(Q(r, "entry"))) continue;
     if (/<|\[|UNUSED|NYI|\bTEST\b|ZZOLD|DEPRECATED/i.test(Q(r, "Title") || "")) continue;
     const home = questHome(zone);
-    if (!home) { homeless++; continue; }
     const races = Q(r, "RequiredRaces");
     const forA = !races || (races & ALLIANCE_RACES) !== 0, forH = !races || (races & HORDE_RACES) !== 0;
+    // every quest that counts is kept for the quest givers too, wherever it is filed (Blackrock Depths' are
+    // filed under an area the map does not show, but are handed out at Thorium Point and Kargath)
+    if (!BATTLEGROUND_AREAS.has(zone)) questInfo.set(Q(r, "entry"), {
+      id: Q(r, "entry"), title: Q(r, "Title").replace(/\s+/g, " ").trim(), level, min: Math.max(1, Q(r, "MinLevel")), type, zone, home,
+      side: forA && forH ? null : forA ? "A" : forH ? "H" : "none",
+      classes: Q(r, "RequiredClasses"), skill: Q(r, "RequiredSkill"),
+      rep: Q(r, "RequiredMinRepFaction") ? [Q(r, "RequiredMinRepFaction"), Q(r, "RequiredMinRepValue")] : null,
+    });
+    if (!home) { homeless++; continue; }
     const key = home.zone ? home.zone.id : home.inst.id, into = home.zone ? zoneQuests : instQuests;
     if (!into.has(key)) into.set(key, { A: [], H: [] });
     if (forA) into.get(key).A.push(level);
@@ -289,3 +307,181 @@ log(`  ${Object.keys(out.instances).length} dungeons and raids with levels`);
 
 fs.writeFileSync(path.join(OUT, "levels.json"), JSON.stringify(out));
 log(`wrote ${OUT}/levels.json (${Math.round(fs.statSync(path.join(OUT, "levels.json")).size / 1024)} KB)`);
+
+// ---------------------------------------------------------------------------
+// 6. Quest givers: where every quest above is picked up
+//
+// Each quest an NPC or an object hands out (a wanted poster, a book), at
+// each of the giver's spawns: on a continent, placed like the mobs, and in a
+// capital when it stands in one; inside a dungeon, at the dungeon's
+// entrance. Spawns seen only during a world event are left out, and so are
+// givers with more than a dozen spawns (the chickens of "CLUCK!"), and quests
+// handed out only during a world event. Givers close together are gathered
+// into a hub (Goldshire, the Crossroads), named after the place most of them
+// stand in.
+//
+// For each quest: its level, the level it can be taken from, the side that
+// can take it (by the races it allows, and by whether its giver is hostile
+// to one faction), the quests it follows in a chain, and what else it asks:
+// a class, a profession, a standing with a faction, a dungeon or a group.
+// Quests an item starts (a drop) have no place to stand and are left out.
+// ---------------------------------------------------------------------------
+const MAX_GIVER_SPAWNS = 12, SAME_SPOT_YARDS = 25, HUB_YARDS = 75;
+const QTYPE_GROUP = 1, QTYPE_DUNGEON = 81;
+const r2 = (v) => Math.round(v * 100) / 100;
+// [Alliance, Horde]: -1 hostile, 1 friendly, 0 neutral, as the map reads its service NPCs
+function reactionOf(templateId) {
+  const f = factionTemplates.get(templateId);
+  if (!f) return [0, 0];
+  const friend = Number(f.FriendGroup) | Number(f.FactionGroup), enemy = Number(f.EnemyGroup);
+  const to = (mask) => (enemy & mask ? -1 : friend & mask ? 1 : 0);
+  return [to(2), to(4)];
+}
+const factionName = new Map((await wago.table("Faction")).map((f) => [Number(f.ID), f.Name_lang]));
+const skillName = new Map((await wago.table("SkillLine")).map((s) => [Number(s.ID), s.DisplayName_lang]));
+const standing = (v) => (v >= 42000 ? "Exalted" : v >= 21000 ? "Revered" : v >= 9000 ? "Honored" : v >= 3000 ? "Friendly" : v >= 0 ? "Neutral" : "Unfriendly");
+const cityByArea = new Map(D.maps.filter((m) => m.kind === "city").map((m) => [m.area, m]));
+const subzonedCities = new Set(zones.flatMap((m) => (m.subzones || []).map((s) => s.area)).filter((a) => cityByArea.has(a)));
+const inRect = (r, x, y) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3];
+// where a giver stands: the dungeon it is inside, or the zone, capital and subzone
+function giverPlace(map, x, y, z, level) {
+  if (instByMap.has(map)) { const d = instByMap.get(map); return { at: d.at, inst: d, s: D.continents[0].s }; }
+  const at = frameOf(map, x, y);
+  if (!at) return null;
+  let place = placeOf(at[0], at[1], level);
+  if (!place) {
+    // outside every zone's outline (Orgrimmar and Ironforge reach past theirs, and a ship lies off a coast):
+    // the capital whose bounds hold it, else the smallest zone whose bounds do
+    const size = (m) => (m.rect[2] - m.rect[0]) * (m.rect[3] - m.rect[1]);
+    const holder = zones.filter((m) => inRect(m.rect, at[0], at[1])).sort((a, b) => (b.kind === "city") - (a.kind === "city") || size(a) - size(b))[0];
+    if (!holder) return null;
+    place = { zone: holder, sub: null };
+  }
+  // a capital is a subzone of the zone around it (Stormwind City in Elwynn); Undercity, which none
+  // holds, lies under the Ruins of Lordaeron, so it is the givers below ground inside its bounds
+  let city = place.sub ? cityByArea.get(place.sub.area) : null;
+  if (!city) city = [...cityByArea.values()].find((c) => !subzonedCities.has(c.area) && inRect(c.rect, at[0], at[1]) && z < 0) || null;
+  return { at, zone: city || place.zone, sub: city ? null : place.sub, s: D.continents[map].s };
+}
+
+const eventQuests = new Set();
+for (const r of readInsertRows(sql, "game_event_quest")) eventQuests.add(r[0]);
+const eventObjects = new Set();
+for (const r of readInsertRows(sql, "game_event_gameobject")) if (r[1] > 0) eventObjects.add(r[0]);
+const startsBy = { npc: new Map(), obj: new Map() };
+const addStart = (m, giver, quest) => { if (!questInfo.has(quest) || eventQuests.has(quest)) return; if (!m.has(giver)) m.set(giver, []); m.get(giver).push(quest); };
+for (const r of readInsertRows(sql, "creature_questrelation")) addStart(startsBy.npc, r[0], r[1]);
+for (const r of readInsertRows(sql, "gameobject_questrelation")) addStart(startsBy.obj, r[0], r[1]);
+const giverInfo = new Map(); // "npc:entry" / "obj:entry" -> name, reaction
+{
+  const C = col("creature_template");
+  for (const r of readInsertRows(sql, "creature_template")) if (startsBy.npc.has(C(r, "Entry"))) giverInfo.set(`npc:${C(r, "Entry")}`, { name: C(r, "Name"), react: reactionOf(C(r, "Faction")) });
+  const G = col("gameobject_template");
+  for (const r of readInsertRows(sql, "gameobject_template")) if (startsBy.obj.has(G(r, "entry"))) giverInfo.set(`obj:${G(r, "entry")}`, { name: G(r, "name"), react: reactionOf(G(r, "faction")) });
+}
+const spawnsOf = new Map(); // "npc:entry" -> [[map, x, y, z], ...]
+const addSpawn = (key, row) => { if (!spawnsOf.has(key)) spawnsOf.set(key, []); spawnsOf.get(key).push(row); };
+{
+  const C = col("creature");
+  for (const r of readInsertRows(sql, "creature")) {
+    const guid = C(r, "guid"), entry = C(r, "id") || spawnEntry.get(guid);
+    if (!startsBy.npc.has(entry) || eventOnly.has(guid)) continue;
+    addSpawn(`npc:${entry}`, [C(r, "map"), C(r, "position_x"), C(r, "position_y"), C(r, "position_z")]);
+  }
+  const G = col("gameobject");
+  for (const r of readInsertRows(sql, "gameobject")) {
+    if (!startsBy.obj.has(G(r, "id")) || eventObjects.has(G(r, "guid"))) continue;
+    addSpawn(`obj:${G(r, "id")}`, [G(r, "map"), G(r, "position_x"), G(r, "position_y"), G(r, "position_z")]);
+  }
+}
+const spots = []; // one per place a giver stands
+{
+  let crowds = 0, nowhere = 0, unplaced = 0;
+  for (const [kind, starts] of Object.entries(startsBy)) for (const [entry, quests] of starts) {
+    const key = `${kind}:${entry}`, info = giverInfo.get(key), spawns = spawnsOf.get(key) || [];
+    if (!info) continue;
+    if (!spawns.length) { nowhere++; continue; }
+    if (spawns.length > MAX_GIVER_SPAWNS) { crowds++; continue; }
+    const level = sorted(quests.map((q) => questInfo.get(q).level))[quests.length >> 1];
+    const mine = [];
+    for (const [map, x, y, z] of spawns) {
+      const p = giverPlace(map, x, y, z, level);
+      if (!p) { unplaced++; if (process.env.DEBUG) log(`    off the map: ${info.name} on map ${map} at ${Math.round(x)}, ${Math.round(y)}`); continue; }
+      // a giver that wanders between a few spawn points stands in one place
+      if (mine.some((o) => o.inst === p.inst && Math.hypot(o.at[0] - p.at[0], o.at[1] - p.at[1]) < SAME_SPOT_YARDS * p.s)) continue;
+      mine.push(p);
+    }
+    const [a, h] = info.react;
+    for (const p of mine) spots.push({ ...p, name: info.name, obj: kind === "obj", side: a === -1 && h !== -1 ? "H" : h === -1 && a !== -1 ? "A" : null, quests });
+  }
+  log(`  quest givers: ${spots.length} places to pick quests up; left out ${nowhere} givers with no spawn, ${crowds} with crowds of spawns, ${unplaced} spawns off the map`);
+}
+// hubs: givers in the same zone (or dungeon) within HUB_YARDS of one another, chained
+const hubs = [];
+{
+  const groups = new Map();
+  for (const p of spots) { const k = p.inst ? `i${p.inst.id}` : `z${p.zone.id}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+  for (const list of groups.values()) {
+    const parent = list.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      if (Math.hypot(list[i].at[0] - list[j].at[0], list[i].at[1] - list[j].at[1]) <= HUB_YARDS * list[i].s) parent[find(i)] = find(j);
+    }
+    const members = new Map();
+    list.forEach((p, i) => { const k = find(i); if (!members.has(k)) members.set(k, []); members.get(k).push(p); });
+    for (const ps of members.values()) {
+      const at = [ps.reduce((t, p) => t + p.at[0], 0) / ps.length, ps.reduce((t, p) => t + p.at[1], 0) / ps.length];
+      const votes = new Map();
+      for (const p of ps) if (p.sub) votes.set(p.sub.name, (votes.get(p.sub.name) || 0) + 1);
+      const top = [...votes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+      const p0 = ps[0];
+      const name = p0.inst ? p0.inst.name : top ? top[0] : p0.zone.name;
+      hubs.push({ name, zone: p0.zone || null, inst: p0.inst || null, at, spots: ps });
+    }
+  }
+  hubs.sort((a, b) => (a.zone ? a.zone.id : 1e9 + a.inst.id) - (b.zone ? b.zone.id : 1e9 + b.inst.id) || a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+  log(`  ${hubs.length} quest hubs (${hubs.filter((h) => h.spots.length >= 5).length} with five givers or more)`);
+}
+// the quests: every one a placed giver hands out, with what it asks besides a level
+const prereqs = new Map(); // quest -> { ids, any }: the quests it follows
+{
+  const add = (q, p, any) => { if (p === q || !questChain.has(p)) return; if (!prereqs.has(q)) prereqs.set(q, { ids: [], any: false }); const e = prereqs.get(q); if (!e.ids.includes(p)) e.ids.push(p); if (any) e.any = true; };
+  for (const [id, c] of questChain) {
+    if (c.prev) add(id, Math.abs(c.prev), false);
+    // a quest whose NextQuestId names another opens it; several in one positive exclusive group open it with any one of them
+    if (c.next > 0) add(c.next, id, c.group > 0);
+  }
+}
+const qout = {}, extra = {};
+{
+  const used = new Set(spots.flatMap((p) => p.quests));
+  for (const id of [...used].sort((a, b) => a - b)) {
+    const q = questInfo.get(id);
+    const e = { t: q.title, l: q.level, m: q.min };
+    if (q.side === "A" || q.side === "H") e.s = q.side;
+    if (q.classes) e.c = q.classes;
+    if (q.skill) e.p = skillName.get(q.skill) || `skill ${q.skill}`;
+    if (q.rep) e.r = [factionName.get(q.rep[0]) || `faction ${q.rep[0]}`, standing(q.rep[1])];
+    if (q.type === QTYPE_DUNGEON) e.d = q.home && q.home.inst ? q.home.inst.name : areaById.get(q.zone)?.AreaName_lang || "a dungeon";
+    else if (q.type === QTYPE_GROUP) e.g = 1;
+    const pre = prereqs.get(id);
+    if (pre) {
+      e.pre = pre.ids;
+      if (pre.any && pre.ids.length > 1) e.any = 1;
+      for (const p of pre.ids) if (!used.has(p)) extra[p] = questChain.get(p).title;
+    }
+    qout[id] = e;
+  }
+}
+const qfile = {
+  build: BUILD, generated: out.generated,
+  hubs: hubs.map((h) => ({ n: h.name, ...(h.zone ? { z: h.zone.id } : {}), ...(h.inst ? { i: h.inst.id } : {}), at: h.at.map(r2) })),
+  givers: hubs.flatMap((h, hi) => h.spots
+    .sort((a, b) => a.name.localeCompare(b.name) || a.at[0] - b.at[0])
+    .map((p) => ({ n: p.name, ...(p.obj ? { o: 1 } : {}), ...(p.side ? { f: p.side } : {}), at: p.at.map(r2), h: hi, q: [...p.quests].sort((a, b) => qout[a].l - qout[b].l || a - b) }))),
+  quests: qout,
+  extra,
+};
+log(`  ${Object.keys(qout).length} quests at ${qfile.givers.length} givers; ${Object.values(qout).filter((q) => q.pre).length} follow on from another`);
+fs.writeFileSync(path.join(OUT, "quests.json"), JSON.stringify(qfile));
+log(`wrote ${OUT}/quests.json (${Math.round(fs.statSync(path.join(OUT, "quests.json")).size / 1024)} KB)`);
