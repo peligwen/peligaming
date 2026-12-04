@@ -1438,9 +1438,10 @@ maths in `tools-src/runescape/basket-model.js`, and
 peligaming/
   wrangler.jsonc          Cloudflare Worker config (static assets only)
   public/                 Everything in here is served as-is
-    index.html            The tools index (renders from tools.js)
+    index.html            The tools index and each game's page (renders from tools.js)
     tools.js              Tool manifest — edit when adding a tool
     tools/<game>/         One folder per game (irl/ for the game outside); standalone tool HTML + data
+    thumbs/<game>/        Each tool's screenshot for its game page, captured by `npm run thumbs`
     plugins/<name>/       Built game-client plugins, served for download
   tools-src/              React (.jsx) tool sources, bundled by build:tools
   runelite/<name>/        RuneLite plugin sources (Java/Gradle), built by build:plugin
@@ -1461,6 +1462,32 @@ committed. The only build step is local, when a React tool changes.
 2. Add an entry to that game's `tools` array in `public/tools.js`. A card can
    carry a `badge` (a short label beside the title) and an `action` (the call
    to action, `open` by default) — a download page uses both.
+3. Give it a thumbnail: set `thumb: "thumbs/<game>/<tool-name>.jpg"` on the
+   entry and run `npm run thumbs -- <tool-name>`, which opens the tool in
+   headless Chromium (Playwright) and writes a 640×400 screenshot there. A
+   tool that looks better opened somewhere particular gets a hash, a wait or
+   a click in the `SETUP` table at the top of `scripts/capture-thumbs.mjs`.
+   Without a `thumb` the game page shows the game's icon in its place.
+
+### Game pages
+
+Every game has a page of its own at `peligaming.com/<slug>` —
+[/wow](https://peligaming.com/wow), [/runescape](https://peligaming.com/runescape),
+[/fortnite](https://peligaming.com/fortnite) and so on — that lists only its
+tools, one to a row with the thumbnail beside the full description, and links
+back to the index and across to the other games. On the index each game's
+heading links to its page. The slug is the game's `slug` in `public/tools.js`;
+its `aliases` (`/wow-forever`, `/osrs`), any capitalisation and a trailing
+slash all redirect to it, so each game has one address to share.
+
+The worker imports `public/tools.js` (a plain script that sets
+`globalThis.PELIGAMING`), so a game added there gets its page with nothing
+else to change. For a slug it serves `index.html`, which reads the slug from
+its address and draws that game, and rewrites the page's title and
+descriptions on the way out — "WoW Forever tools — peligaming", and a
+description naming the tools — with the first tool's thumbnail as the
+`og:image`, so a link pasted into a chat app previews as that game. A slug
+must not be the name of a top-level file or folder in `public/`.
 
 ### Adding a client plugin
 
@@ -1478,6 +1505,9 @@ npx wrangler dev          # exact Cloudflare behavior, includes 404 handling
 # or
 python3 -m http.server -d public
 ```
+
+The game pages (`/wow` and the rest) come from the worker, so only `wrangler
+dev` serves them; the plain file server has the index and the tools.
 
 ### Deploy
 
