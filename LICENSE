@@ -34,7 +34,7 @@ third-party sources, and they carry different terms:
    (the full notice is carried in the file's "license" field), together
    with the public-domain WMM2025 coefficients of NOAA/NCEI.
 
-5. VANILLA SERVER VALUES — three things under public/tools/wow-forever/data/
+5. VANILLA SERVER VALUES — four things under public/tools/wow-forever/data/
    are derived from the CMaNGOS classic-db
    (https://github.com/cmangos/classic-db), which is licensed under the GNU
    General Public License, version 3
@@ -42,7 +42,10 @@ third-party sources, and they carry different terms:
    bankers, auctioneers and flight masters in world-map/world-map.json, the
    mob and quest levels in world-map/levels.json (all of it but the levels
    whose "src" is "client" or "band", which are the Forever client's own or
-   the map's bands), and the vanilla trainer skill levels in
+   the map's bands), the quest givers, their positions and their quests'
+   levels and chains in world-map/quests.json (all of it but the faction
+   and profession names, which are the Forever client's), and the vanilla
+   trainer skill levels in
    professions/professions.json (the recipes whose "s" field is "t" or "e",
    and the "l" of a rank). They are
    credited to the CMaNGOS project and, so far as they are that project's to

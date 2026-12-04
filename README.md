@@ -66,10 +66,30 @@ the game's own map art, with the layers the game does not draw for you.
   your level, whose markers take their colour too; a zone's own panel
   shows its mobs and quests as bars of colour and its places from low to
   high. The level rides in share links, and `[` `]` step it.
-- Search across zones, subzones, towns, dungeons, flight masters, ships and
-  NPCs; a faction filter; share links that reproduce the view and layers.
+- **Quest givers.** With levelling on, every quest giver with a quest you
+  can pick up gets the game's **!**, in the colour of its best quest for
+  you (yellow before orange, green, then red). A quest counts from the
+  level it can be taken at, so a giver whose quests are all still out of
+  reach has none; the grey ones, worth little experience, stay hidden as
+  they do in the game unless you ask for them with *Grey quests*, and then
+  their givers get a grey **!**. Zoomed out, a town's givers share one
+  **!** with a count, and they come apart as you zoom in. Hover one for its
+  quests, click it for the list: each quest with its level, the quest it
+  follows in a chain (click to go to that one's giver), and anything else
+  it asks for (a dungeon, a group, a profession, a standing with a
+  faction, a class), with a link to the quest on Wowhead. Pick a faction
+  and a class to see only what you can take; one quest in a version per
+  class or side counts once. The panel ranks the towns and camps with the
+  most quests for you (Darkshire, the Crossroads), a zone's panel ranks its
+  own, capitals included, and the search finds every quest and giver by
+  name.
+- Search across zones, subzones, towns, dungeons, flight masters, ships,
+  NPCs, quests and quest givers; a faction filter; share links that
+  reproduce the view and layers.
 
 ![World Map, levelling at 23](docs/world-map-levelling.jpg)
+
+![World Map, quest givers around Darkshire at 22](docs/world-map-quests.jpg)
 
 ### How it's built
 
@@ -117,6 +137,23 @@ the game's own map art, with the layers the game does not draw for you.
   vanilla until the data does. `npm run check:levels` checks the colour
   rule against the game's and the data against places whose levels anyone
   who played knows.
+- The same script writes `quests.json`, where every quest is picked up:
+  each of those quests that an NPC or an object (a wanted poster) hands
+  out, at each of the giver's classic-db spawns, placed in its zone or
+  capital like the mobs (Undercity's givers are the ones below ground in
+  its bounds), or at a dungeon's entrance when it stands inside; with the
+  quest's level, the level it can be taken from, the side that can take it
+  (its races, and whether its giver is hostile to one faction), the quests
+  it follows (its PrevQuestId, and the quests whose NextQuestId opens it),
+  and its class, profession (named from the client's SkillLine), standing
+  with a faction (named from the client's Faction), dungeon or group.
+  Quests started by an item, world-event quests and spawns, and battleground
+  quests are left out. Givers within 75 yards of one another in a zone are
+  chained into a hub named after the subzone most of them stand in.
+  `npm run check:levels` checks it too: Deputy Willem's first quest in
+  Northshire, Kaltunk in the Valley of Trials, the Hogger poster, Gryan
+  Stoutmantle's Defias chain into the Deadmines, Thrall in Orgrimmar, the
+  Blackrock Depths quests at Kargath and Morgan's Vigil.
 - The app (`public/tools/wow-forever/world-map.html`) is vanilla JS on a
   canvas: the art is drawn coarse to fine as you zoom, each zone clipped to
   its own outline so neighbours never fight, and every layer is vector on
