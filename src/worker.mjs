@@ -5,6 +5,9 @@
 // for (browsers can't send one). Jagex's own endpoints (hiscores) send no
 // CORS headers at all, so for those the proxy is the only way in.
 
+// the tool manifest, for the game pages (see GAMES below)
+import "../public/tools.js";
+
 // The wiki now documents /api/v2/osrs as the primary base (timeseries there
 // takes lookback= instead of timestep=); v1 still serves and the clients
 // speak v1, so migrate here — behind this one seam — when v1 sunsets.
@@ -49,6 +52,21 @@ const TLE_GROUPS = new Set(["visual", "stations", "science", "weather", "noaa", 
 const TLE_TTL = 21600;
 const SKY_UA = "sky-pointer edge proxy @ peligaming.com (shared cache for all site visitors)";
 
+// Each game's own page, peligaming.com/<slug> (/wow, /runescape, …): the
+// index page, which sees the slug in its address and lists only that game's
+// tools. public/tools.js is the manifest the page itself renders from; it is
+// a plain script that sets globalThis.PELIGAMING, so importing it here for
+// its side effect gives the worker the same list of games — a new game in the
+// manifest is a new page, with no second list to keep. An alias, any other
+// capitalisation and a trailing slash all redirect to the slug, so a game has
+// one address to share.
+
+const GAMES = new Map();
+for (const game of globalThis.PELIGAMING?.games ?? []) {
+  if (!game.slug) continue;
+  for (const name of [game.slug, ...(game.aliases ?? [])]) GAMES.set(name.toLowerCase(), game);
+}
+
 // The site's one home. The worker is also attached to www.peligaming.com and
 // to its old home, gaming.peliglot.com; a request to either is answered with a
 // permanent redirect to the same path here, so old links, bookmarks and share
@@ -83,9 +101,62 @@ export default {
     }
     if (url.pathname.startsWith("/api/osrs/")) return osrs(req, url, ctx);
     if (url.pathname === "/api/sky/tle") return tle(req, url, ctx);
+    const game = GAMES.get(/^\/([^/.]+)\/?$/.exec(url.pathname)?.[1].toLowerCase());
+    if (game) {
+      if (url.pathname !== `/${game.slug}`) {
+        return Response.redirect(`${url.origin}/${game.slug}${url.search}`, 301);
+      }
+      return gamePage(req, url, env, game);
+    }
     return env.ASSETS.fetch(req);
   },
 };
+
+// The index page, retitled for one game: its name in the title, a
+// description that names its tools, and a link preview (og:image) of the
+// first tool's thumbnail — what a chat app shows when /wow is pasted in.
+async function gamePage(req, url, env, game) {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response("GET only", { status: 405 });
+  // a plain GET for the page, never conditional: the index's ETag would
+  // otherwise stand for this page too, and a browser holding it would keep
+  // an old title after the manifest changed
+  const page = await env.ASSETS.fetch(new Request(new URL("/", url)));
+  if (!page.ok) return page;
+
+  const tools = game.tools ?? [];
+  const names = tools.map((t) => t.name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  const title = `${game.name} tools — peligaming`;
+  const description = list ? `Companion tools for ${game.name}: ${list}.` : `Companion tools for ${game.name}.`;
+  // absolute addresses for link previews name the one home, whichever host
+  // or scheme served this copy (wrangler dev reports http://peligaming.com)
+  const home = `https://${CANONICAL_HOST}`;
+  const pageUrl = `${home}/${game.slug}`;
+  const thumb = tools.find((t) => t.thumb)?.thumb;
+
+  let tags = `<link rel="canonical" href="${attr(pageUrl)}"><meta property="og:url" content="${attr(pageUrl)}">`;
+  if (thumb) {
+    tags += `<meta property="og:image" content="${attr(`${home}/${thumb}`)}">` +
+      `<meta property="og:image:width" content="640"><meta property="og:image:height" content="400">` +
+      `<meta name="twitter:card" content="summary_large_image">`;
+  }
+
+  const headers = new Headers(page.headers);
+  headers.delete("ETag");
+  headers.delete("Content-Length");
+  return new HTMLRewriter()
+    .on("title", { element: (e) => e.setInnerContent(title) })
+    .on('meta[property="og:title"]', { element: (e) => e.setAttribute("content", title) })
+    .on('meta[name="description"], meta[property="og:description"]', {
+      element: (e) => e.setAttribute("content", description),
+    })
+    .on("head", { element: (e) => e.append(tags, { html: true }) })
+    .transform(new Response(page.body, { status: 200, headers }));
+}
+
+function attr(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
 
 async function tle(req, url, ctx) {
   if (req.method !== "GET") return new Response("GET only", { status: 405 });
